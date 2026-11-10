@@ -619,7 +619,8 @@ function demo_reset_if_old(PDO $p): void
     $s = $p->query("SELECT v FROM meta WHERE k='demo_seeded'")->fetchColumn();
     if ($s && $s > date('Y-m-d H:i:s', time() - 86400)) { return; }
     foreach (['oplog', 'activities', 'deals', 'calls', 'customers', 'call_targets', 'call_lists', 'users', 'settings'] as $t) { $p->exec("DELETE FROM $t"); }
-    $p->exec("DELETE FROM sqlite_sequence");
+    // sqlite_sequence は AUTOINCREMENT の表が無いと存在しない。無い表を消そうとして初期化のたびに落ちていた
+    if ($p->query("SELECT 1 FROM sqlite_master WHERE name='sqlite_sequence'")->fetchColumn()) { $p->exec("DELETE FROM sqlite_sequence"); }
     seed_demo($p);
 }
 function seed_demo(PDO $p): void
