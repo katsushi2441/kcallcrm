@@ -374,11 +374,12 @@ function target_counts(array $f = []): array
     $s = db()->prepare('SELECT status, COUNT(*) n FROM call_targets WHERE ' . implode(' AND ', $w) . ' GROUP BY status'); $s->execute($v);
     $c = []; foreach ($s as $r) { $c[$r['status']] = (int)$r['n']; } return $c;
 }
-/** 「続けて架電」：期限の来た再コール → 未着手（自分の担当か担当なし）の順で次の1件 */
+/** 「続けて架電」：期限の来た再コール（と次回コールの日時を入れた不通） → 未着手（自分の担当か担当なし）の順で次の1件 */
 function next_target(int $uid, int $listId = 0): ?array
 {
     $lw = $listId ? ' AND list_id=' . $listId : '';
-    $s = db()->prepare("SELECT * FROM call_targets WHERE deleted IS NULL AND status='recall' AND next_call <= ? AND (assignee_id=? OR assignee_id IS NULL)$lw ORDER BY next_call LIMIT 1");
+    // 不在・不通で次回コールの日時を入れた相手も、日時が来たら出す（以前は再コールだけを見ていて、不通の次回コールが使われなかった）
+    $s = db()->prepare("SELECT * FROM call_targets WHERE deleted IS NULL AND status IN ('recall','busy') AND next_call IS NOT NULL AND next_call <= ? AND (assignee_id=? OR assignee_id IS NULL)$lw ORDER BY next_call LIMIT 1");
     $s->execute([date('Y-m-d H:i'), $uid]);
     if ($r = $s->fetch()) { return $r; }
     $s = db()->prepare("SELECT * FROM call_targets WHERE deleted IS NULL AND status='new' AND (assignee_id=? OR assignee_id IS NULL)$lw ORDER BY list_id DESC, seq LIMIT 1");
@@ -575,12 +576,20 @@ function import_csv(int $listId, string $raw, int $uid, bool $skipDup = true, bo
     $map = csv_map_header($rows[0]);
     if (!isset($map['company']) && !isset($map['phone'])) { throw new InvalidArgumentException('見出しに「会社名」か「電話番号」の列が見つかりません（見出し：' . implode('、', array_slice($rows[0], 0, 8)) . '）'); }
     $added = $dup = $empty = 0; $dups = []; $p = db();
+    $seen = [];   // 「まず確かめる」（dryRun）では行を入れないので、同じファイルの中の重複はここで数える
+
     if (!$dryRun) { $p->beginTransaction(); }
     try {
         foreach (array_slice($rows, 1) as $i => $r) {
             $in = []; foreach ($map as $col => $idx) { $in[$col] = trim((string)($r[$idx] ?? '')); }
             if (($in['company'] ?? '') === '' && ($in['phone'] ?? '') === '') { $empty++; continue; }
             $k = keys_of($in); $d = $skipDup ? find_duplicates($k, 1) : [];
+            if (!$d && $skipDup && $dryRun) {
+                foreach (array_filter([$k['k_phone'] !== '' ? 'p:' . $k['k_phone'] : '', ($k['k_name'] !== '' && $k['k_zip'] !== '') ? 'n:' . $k['k_name'] . '|' . $k['k_zip'] : '']) as $key) {
+                    if (isset($seen[$key])) { $d = [['type' => 'file', 'why' => str_starts_with($key, 'p:') ? '同じファイルの前の行（電話番号）' : '同じファイルの前の行（社名＋郵便番号）', 'row' => $seen[$key], 'company' => '', 'phone' => '']]; break; }
+                }
+                if (!$d) { foreach (array_filter([$k['k_phone'] !== '' ? 'p:' . $k['k_phone'] : '', ($k['k_name'] !== '' && $k['k_zip'] !== '') ? 'n:' . $k['k_name'] . '|' . $k['k_zip'] : '']) as $key) { $seen[$key] = $i + 2; } }
+            }
             if ($d) { $dup++; if (count($dups) < 50) { $dups[] = ['row' => $i + 2, 'company' => $in['company'] ?? '', 'phone' => $in['phone'] ?? '', 'with' => $d[0]]; } continue; }
             if (!$dryRun) { add_target($listId, $in, $uid, false); }
             $added++;

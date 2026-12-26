@@ -68,6 +68,18 @@ $st = stats(today(), today());
 t('集計：架電3・通話2（不通は数えない）・アポ1', (int)$st['total']['calls'] === 3 && (int)$st['total']['talked'] === 2 && (int)$st['total']['appo'] === 1);
 t('アポ率', rate(1, 2) === '50%');
 
+$res = import_csv($lid, "会社名,電話番号\n北浜商会,052-777-1111\n北浜商会株式会社,052-777-1111\n", $admin, true, true);
+t('CSV 確認：同じファイルの中の重複も数える', $res['added'] === 1 && $res['dup'] === 1 && $res['dups'][0]['with']['type'] === 'file' && $res['dups'][0]['with']['row'] === 2);
+$res = import_csv($lid, "会社名,電話番号\n北浜商会,052-777-1111\n北浜商会株式会社,052-777-1111\n", $admin, true, false);
+t('CSV 本番：同じファイルの中の重複は1件だけ入る', $res['added'] === 1 && $res['dup'] === 1);
+$bz = add_target($lid, ['company' => '不通テスト商店', 'phone' => '052-555-0101'], $admin, true)['id'];
+record_call($bz, 'busy', '', date('Y-m-d H:i', time() - 3600), $admin);
+$nx = next_target($admin, $lid);
+t('不通で入れた次回コールも、日時が来たら「続けて架電」に出る', $nx && (int)$nx['id'] === $bz);
+$bz2 = add_target($lid, ['company' => '不通テスト二号', 'phone' => '052-555-0102'], $admin, true)['id'];
+record_call($bz2, 'busy', '', null, $admin);
+t('不通で次回コールが空なら、続けて架電の再コール枠には出ない', (int)db()->query("SELECT COUNT(*) FROM call_targets WHERE id=$bz2 AND status='busy' AND next_call IS NULL")->fetchColumn() === 1);
+
 set_setting('call_results', [['code' => 'ok', 'label' => '話せた', 'kind' => 'lead'], ['code' => 'x', 'label' => 'だめ', 'kind' => 'ng']]);
 t('結果の選択肢を変えられる', result_by_code('ok')['label'] === '話せた' && result_by_code('recall') === null);
 daily_backup(); t('バックアップが取れる', count(glob($tmp . '/backup/kcallcrm-*.sqlite')) === 1);

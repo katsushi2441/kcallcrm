@@ -370,7 +370,7 @@ function page_import(int $listId): void
         echo '<div class="panel"><h2>結果</h2><p>読んだ行 ' . $res['rows'] . '・追加 <b>' . $res['added'] . '</b>・重複で飛ばした <b>' . $res['dup'] . '</b>・空の行 ' . $res['empty'] . '　／　読めた列：' . h(implode('、', array_map(fn($c) => KCC_HEADERS[$c][0], $res['columns']))) . '</p>';
         if ($res['dups']) {
             echo '<div class="wide"><table class="t"><tr><th>行</th><th>CSV の会社</th><th>電話</th><th>同じとみなした相手</th></tr>';
-            foreach ($res['dups'] as $d) { $w = $d['with']; echo '<tr><td>' . $d['row'] . '</td><td>' . h($d['company']) . '</td><td>' . h($d['phone']) . '</td><td>' . h($w['why']) . '：' . ($w['type'] === 'target' ? '<a href="?p=target&id=' . (int)$w['id'] . '">' : '<a href="?p=customer&id=' . (int)$w['id'] . '">') . h($w['company']) . '</a>（' . ($w['type'] === 'target' ? '架電先・' . status_label($w['status']) : '顧客') . '）</td></tr>'; }
+            foreach ($res['dups'] as $d) { $w = $d['with']; echo '<tr><td>' . $d['row'] . '</td><td>' . h($d['company']) . '</td><td>' . h($d['phone']) . '</td><td>' . h($w['why']) . '：' . (($w['type'] ?? '') === 'file' ? (int)$w['row'] . '行目</td></tr>' : ($w['type'] === 'target' ? '<a href="?p=target&id=' . (int)$w['id'] . '">' : '<a href="?p=customer&id=' . (int)$w['id'] . '">') . h($w['company']) . '</a>（' . ($w['type'] === 'target' ? '架電先・' . status_label($w['status']) : '顧客') . '）</td></tr>'); }
             echo '</table></div>' . (count($res['dups']) >= 50 ? '<p class="muted">50件まで表示しています。</p>' : '');
         }
         echo '</div>';
