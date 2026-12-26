@@ -79,6 +79,8 @@ t('不通で入れた次回コールも、日時が来たら「続けて架電�
 $bz2 = add_target($lid, ['company' => '不通テスト二号', 'phone' => '052-555-0102'], $admin, true)['id'];
 record_call($bz2, 'busy', '', null, $admin);
 t('不通で次回コールが空なら、続けて架電の再コール枠には出ない', (int)db()->query("SELECT COUNT(*) FROM call_targets WHERE id=$bz2 AND status='busy' AND next_call IS NULL")->fetchColumn() === 1);
+$dueIds = array_map(fn($r) => (int)$r['id'], targets_query(['list_id' => $lid, 'due' => 1], 1, 200)['rows']);
+t('今日までの再コールの一覧にも、日時を入れた不通が入り、日時の無い不通は入らない', in_array($bz, $dueIds, true) && !in_array($bz2, $dueIds, true));
 
 set_setting('call_results', [['code' => 'ok', 'label' => '話せた', 'kind' => 'lead'], ['code' => 'x', 'label' => 'だめ', 'kind' => 'ng']]);
 t('結果の選択肢を変えられる', result_by_code('ok')['label'] === '話せた' && result_by_code('recall') === null);

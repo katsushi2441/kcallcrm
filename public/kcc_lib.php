@@ -355,7 +355,7 @@ function targets_query(array $f, int $page, int $per = 0): array
         if ($d !== '' && strlen($d) >= 4 && preg_match('/^[\d\-\(\)\s]+$/', nfkc($q))) { $w[] = 't.k_phone LIKE ?'; $v[] = '%' . $d . '%'; }
         else { $w[] = '(t.company LIKE ? OR t.contact LIKE ? OR t.addr LIKE ? OR t.note LIKE ? OR t.k_name LIKE ?)'; $like = '%' . $q . '%'; array_push($v, $like, $like, $like, $like, '%' . company_key($q) . '%'); }
     }
-    if (!empty($f['due'])) { $w[] = "t.status='recall' AND t.next_call <= ?"; $v[] = today() . ' 23:59'; }
+    if (!empty($f['due'])) { $w[] = "t.status IN ('recall','busy') AND t.next_call IS NOT NULL AND t.next_call <= ?"; $v[] = today() . ' 23:59'; }
     $sorts = ['seq' => 't.seq', 'company' => 't.k_name', 'next_call' => 't.next_call', 'last_call' => 't.last_call', 'call_count' => 't.call_count', 'updated' => 't.updated', 'status' => 't.status'];
     $sort = $sorts[$f['sort'] ?? 'seq'] ?? 't.seq';
     $dir = (($f['dir'] ?? 'asc') === 'desc') ? 'DESC' : 'ASC';

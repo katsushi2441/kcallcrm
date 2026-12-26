@@ -6,7 +6,7 @@
  *   GET  api.php?r=lists                               リスト一覧
  *   GET  api.php?r=targets&list_id=&status=&q=&page=   架電先（サーバーで絞り込み・ページ送り）
  *   GET  api.php?r=target&id=                          架電先1件と履歴
- *   GET  api.php?r=recalls&date=YYYY-MM-DD             その日までに期限の来た再コール
+ *   GET  api.php?r=recalls&date=YYYY-MM-DD             その日までに期限の来た再コール（次回コールを入れた不通も）
  *   POST api.php?r=target   {list_id, company, phone, …}         架電先を足す（重複なら 409 と相手を返す。force=true で足す）
  *   POST api.php?r=call     {target_id, result(code), memo, next_call, user_email?}   架電の結果を記録
  *   GET  api.php?r=customers&q=&page=                  顧客
@@ -51,7 +51,7 @@ try {
             out(['target' => $t, 'calls' => calls_of_target((int)$t['id']), 'duplicates' => find_duplicates(keys_of($t))]);
         case 'recalls':
             $d = valid_date($_GET['date'] ?? null) ? $_GET['date'] : today();
-            $s = db()->prepare("SELECT * FROM call_targets WHERE deleted IS NULL AND status='recall' AND next_call <= ? ORDER BY next_call LIMIT 500"); $s->execute([$d . ' 23:59']);
+            $s = db()->prepare("SELECT * FROM call_targets WHERE deleted IS NULL AND status IN ('recall','busy') AND next_call IS NOT NULL AND next_call <= ? ORDER BY next_call LIMIT 500"); $s->execute([$d . ' 23:59']);
             out(['date' => $d, 'targets' => $s->fetchAll()]);
         case 'customers': out(customers_query(['q' => (string)($_GET['q'] ?? '')], (int)($_GET['page'] ?? 1)));
         case 'stats':

@@ -270,7 +270,7 @@ function page_login(bool $noUsers, ?string $flash): void
         if (cfg('buy_url')) { echo '<p style="margin:12px 0 0"><a href="' . h(cfg('buy_url')) . '" target="_blank" rel="noopener"><b>自社のサーバーに置く一式（Kurage App Store）</b></a></p>'; }
         echo '</div><div class="panel"><h2>できること</h2><ul style="margin:0;padding-left:1.2em;line-height:1.9">'
             . '<li>架電リストを CSV で取り込む（UTF-8／Shift_JIS、見出しで列を探す）。同じ電話番号・同じ社名＋郵便番号は重複として飛ばす</li>'
-            . '<li>「続けて架電」で、期限の来た再コール→未着手の順に1件ずつ出す。結果・メモ・次回コールを残す</li>'
+            . '<li>「続けて架電」で、期限の来た再コール（次回コールを入れた不通も）→未着手の順に1件ずつ出す。結果・メモ・次回コールを残す</li>'
             . '<li>アポが取れたら1クリックで顧客に。活動の記録と商談（かんばん）を追う</li>'
             . '<li>担当ごと・日ごとの架電数・通話数・アポ数・アポ率</li>'
             . '<li>架電の結果の選択肢・商談のステージは設定で変えられる。CSV は EspoCRM／Krayin の列名で書き出せる。MCP 対応</li></ul></div>';
@@ -315,7 +315,7 @@ function page_home(array $me): void
     $uid = (int)$me['id'];
     $st = stats(today(), today(), $uid); $tot = $st['total'];
     $due = targets_query(['due' => 1, 'mine_or_free' => $uid], 1, 20);
-    $dueAll = (int)db()->query("SELECT COUNT(*) FROM call_targets WHERE deleted IS NULL AND status='recall' AND next_call <= '" . today() . " 23:59'")->fetchColumn();
+    $dueAll = (int)db()->query("SELECT COUNT(*) FROM call_targets WHERE deleted IS NULL AND status IN ('recall','busy') AND next_call IS NOT NULL AND next_call <= '" . today() . " 23:59'")->fetchColumn();
     $news = (int)db()->query("SELECT COUNT(*) FROM call_targets WHERE deleted IS NULL AND status='new' AND (assignee_id=$uid OR assignee_id IS NULL)")->fetchColumn();
     $overdue = db()->query("SELECT d.*, c.company FROM deals d JOIN customers c ON c.id=d.customer_id WHERE d.deleted IS NULL AND d.closed IS NULL AND d.next_due < '" . today() . "' AND d.owner_id=$uid ORDER BY d.next_due LIMIT 10")->fetchAll();
     echo '<h1>今日　<span class="muted" style="font-weight:700">' . h(today()) . '　' . h($me['name']) . '</span></h1>';

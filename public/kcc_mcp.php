@@ -33,7 +33,7 @@ $TOOLS = [
     ['name' => 'kcc_search_targets', 'description' => '架電先を探す。会社名・担当者・電話番号・住所の一部、リスト、状態（new/recall/appo/lead/busy/ng/skip/customer）、担当者で絞れる。',
      'inputSchema' => ['type' => 'object', 'properties' => ['q' => ['type' => 'string'], 'list_id' => ['type' => 'integer'], 'status' => ['type' => 'string'], 'assignee' => ['type' => 'string', 'description' => '担当者の名前'], 'page' => ['type' => 'integer']], 'required' => []]],
     ['name' => 'kcc_get_target', 'description' => '架電先1件の中身と、これまでの架電の履歴、同じとみなせる相手。', 'inputSchema' => ['type' => 'object', 'properties' => ['id' => ['type' => 'integer']], 'required' => ['id']]],
-    ['name' => 'kcc_recalls', 'description' => 'その日までに期限の来た再コールの一覧（既定は今日）。', 'inputSchema' => ['type' => 'object', 'properties' => ['date' => ['type' => 'string', 'description' => 'YYYY-MM-DD'], 'assignee' => ['type' => 'string']], 'required' => []]],
+    ['name' => 'kcc_recalls', 'description' => 'その日までに期限の来た再コールの一覧（次回コールを入れた不通も含む・既定は今日）。', 'inputSchema' => ['type' => 'object', 'properties' => ['date' => ['type' => 'string', 'description' => 'YYYY-MM-DD'], 'assignee' => ['type' => 'string']], 'required' => []]],
     ['name' => 'kcc_record_call', 'description' => '架電の結果を記録する。result は設定の結果の code（kcc_results で確かめる）。再コールのときは next_call（YYYY-MM-DD HH:MM）が必要。アポなら自動で顧客になる。',
      'inputSchema' => ['type' => 'object', 'properties' => ['target_id' => ['type' => 'integer'], 'result' => ['type' => 'string'], 'memo' => ['type' => 'string'], 'next_call' => ['type' => 'string']], 'required' => ['target_id', 'result']]],
     ['name' => 'kcc_results', 'description' => '架電の結果の選択肢（code・名前・扱い）と、架電先の状態、商談のステージ。', 'inputSchema' => ['type' => 'object', 'properties' => new stdClass(), 'required' => []]],
@@ -56,7 +56,7 @@ function call_tool(string $name, array $a): array
         case 'kcc_recalls':
             $d = valid_date($a['date'] ?? null) ? $a['date'] : today(); $w = ''; $v = [$d . ' 23:59'];
             if (!empty($a['assignee']) && ($uid = user_id_by_name((string)$a['assignee']))) { $w = ' AND assignee_id=?'; $v[] = $uid; }
-            $s = db()->prepare("SELECT * FROM call_targets WHERE deleted IS NULL AND status='recall' AND next_call <= ?$w ORDER BY next_call LIMIT 200"); $s->execute($v);
+            $s = db()->prepare("SELECT * FROM call_targets WHERE deleted IS NULL AND status IN ('recall','busy') AND next_call IS NOT NULL AND next_call <= ?$w ORDER BY next_call LIMIT 200"); $s->execute($v);
             return ['date' => $d, 'targets' => array_map('slim', $s->fetchAll())];
         case 'kcc_record_call':
             $r = record_call((int)($a['target_id'] ?? 0), (string)($a['result'] ?? ''), (string)($a['memo'] ?? ''), $a['next_call'] ?? null, mcp_user());
