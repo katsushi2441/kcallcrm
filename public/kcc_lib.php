@@ -282,6 +282,13 @@ function lists(bool $withCounts = true): array
     foreach ($rows as &$l) { $l['counts'] = $c[(int)$l['id']] ?? []; $l['total'] = array_sum($l['counts']); }
     return $rows;
 }
+/** リストを消す（論理削除）。顧客になった架電先は残す。消した架電先のうち「断り」は find_duplicates() が重複に数え続ける */
+function delete_list(int $id, int $uid): void
+{
+    db()->prepare('UPDATE call_lists SET deleted=? WHERE id=?')->execute([now(), $id]);
+    db()->prepare('UPDATE call_targets SET deleted=? WHERE list_id=? AND deleted IS NULL AND customer_id IS NULL')->execute([now(), $id]);
+    oplog($uid, 'list.delete', 'call_lists', $id);
+}
 function call_list(int $id): ?array { $s = db()->prepare('SELECT * FROM call_lists WHERE id=? AND deleted IS NULL'); $s->execute([$id]); return $s->fetch() ?: null; }
 function create_list(string $name, string $kind, ?string $addedOn, string $note, int $uid): int
 {
@@ -323,19 +330,25 @@ function update_target(int $id, array $in, int $uid): void
     db()->prepare('UPDATE call_targets SET ' . implode(',', $set) . ' WHERE id=?')->execute($v);
     oplog($uid, 'target.update', 'call_targets', $id);
 }
-/** 同じ電話番号（携帯以外）か、同じ社名＋郵便番号の架電先・顧客 */
+/** 重複の相手の1行。消したリストの架電先でも「断り」は重複に数える（リストを消しても、断った相手にまた電話しないため） */
+function dup_target_row(array $r, string $why): array
+{
+    $gone = $r['deleted'] !== null; unset($r['deleted']);
+    return ['type' => 'target', 'why' => $why . ($gone ? '・消したリストで断り' : ''), 'gone' => $gone] + $r;
+}
+/** 同じ電話番号（携帯以外）か、同じ社名＋郵便番号の架電先・顧客。消したリストの「断り」も含む */
 function find_duplicates(array $k, int $limit = 5): array
 {
     $out = [];
     if ($k['k_phone'] !== '') {
-        $s = db()->prepare('SELECT id,list_id,company,phone,status FROM call_targets WHERE k_phone=? AND deleted IS NULL LIMIT ?'); $s->execute([$k['k_phone'], $limit]);
-        foreach ($s as $r) { $out[] = ['type' => 'target', 'why' => '電話番号'] + $r; }
+        $s = db()->prepare("SELECT id,list_id,company,phone,status,deleted FROM call_targets WHERE k_phone=? AND (deleted IS NULL OR status='ng') ORDER BY deleted IS NOT NULL LIMIT ?"); $s->execute([$k['k_phone'], $limit]);
+        foreach ($s as $r) { $out[] = dup_target_row($r, '電話番号'); }
         $s = db()->prepare('SELECT id,company,phone FROM customers WHERE k_phone=? AND deleted IS NULL LIMIT ?'); $s->execute([$k['k_phone'], $limit]);
         foreach ($s as $r) { $out[] = ['type' => 'customer', 'why' => '電話番号'] + $r; }
     }
     if ($k['k_name'] !== '' && $k['k_zip'] !== '') {
-        $s = db()->prepare('SELECT id,list_id,company,phone,status FROM call_targets WHERE k_name=? AND k_zip=? AND deleted IS NULL LIMIT ?'); $s->execute([$k['k_name'], $k['k_zip'], $limit]);
-        foreach ($s as $r) { if (!in_array(['target', (int)$r['id']], array_map(fn($o) => [$o['type'], (int)$o['id']], $out), true)) { $out[] = ['type' => 'target', 'why' => '社名＋郵便番号'] + $r; } }
+        $s = db()->prepare("SELECT id,list_id,company,phone,status,deleted FROM call_targets WHERE k_name=? AND k_zip=? AND (deleted IS NULL OR status='ng') ORDER BY deleted IS NOT NULL LIMIT ?"); $s->execute([$k['k_name'], $k['k_zip'], $limit]);
+        foreach ($s as $r) { if (!in_array(['target', (int)$r['id']], array_map(fn($o) => [$o['type'], (int)$o['id']], $out), true)) { $out[] = dup_target_row($r, '社名＋郵便番号'); } }
     }
     return array_slice($out, 0, $limit);
 }

@@ -53,9 +53,7 @@ if ($a !== '') {
                 oplog($uid, 'list.update', 'call_lists', $id); go('p=targets&list_id=' . $id, '保存しました');
             case 'delete_list':
                 if (!$isAdmin) { throw new RuntimeException('リストの削除は管理者だけができます'); }
-                db()->prepare('UPDATE call_lists SET deleted=? WHERE id=?')->execute([now(), $id]);
-                db()->prepare('UPDATE call_targets SET deleted=? WHERE list_id=? AND deleted IS NULL AND customer_id IS NULL')->execute([now(), $id]);
-                oplog($uid, 'list.delete', 'call_lists', $id); go('p=lists', 'リストを消しました（顧客になった架電先は残しています）');
+                delete_list($id, $uid); go('p=lists', 'リストを消しました（顧客になった架電先は残しています。断った相手は、これからの重複の判定に残ります）');
             case 'import':
                 $lid = (int)$_POST['list_id']; call_list($lid) ?: throw new RuntimeException('リストが見つかりません');
                 if (empty($_FILES['csv']['tmp_name'])) { throw new InvalidArgumentException('CSV ファイルを選んでください'); }
@@ -339,6 +337,12 @@ function page_home(array $me): void
 
 /* ================= リスト・取込 ================= */
 
+/** 重複の相手の名前。消したリストの架電先は開けないのでリンクにしない */
+function dup_name(array $w): string
+{
+    if (!empty($w['gone'])) { return h($w['company']); }
+    return '<a href="?p=' . ($w['type'] === 'target' ? 'target' : 'customer') . '&id=' . (int)$w['id'] . '">' . h($w['company']) . '</a>';
+}
 function lists_table(array $ls): string
 {
     if (!$ls) { return '<p class="muted">まだリストがありません。</p>'; }
@@ -370,7 +374,7 @@ function page_import(int $listId): void
         echo '<div class="panel"><h2>結果</h2><p>読んだ行 ' . $res['rows'] . '・追加 <b>' . $res['added'] . '</b>・重複で飛ばした <b>' . $res['dup'] . '</b>・空の行 ' . $res['empty'] . '　／　読めた列：' . h(implode('、', array_map(fn($c) => KCC_HEADERS[$c][0], $res['columns']))) . '</p>';
         if ($res['dups']) {
             echo '<div class="wide"><table class="t"><tr><th>行</th><th>CSV の会社</th><th>電話</th><th>同じとみなした相手</th></tr>';
-            foreach ($res['dups'] as $d) { $w = $d['with']; echo '<tr><td>' . $d['row'] . '</td><td>' . h($d['company']) . '</td><td>' . h($d['phone']) . '</td><td>' . h($w['why']) . '：' . (($w['type'] ?? '') === 'file' ? (int)$w['row'] . '行目</td></tr>' : ($w['type'] === 'target' ? '<a href="?p=target&id=' . (int)$w['id'] . '">' : '<a href="?p=customer&id=' . (int)$w['id'] . '">') . h($w['company']) . '</a>（' . ($w['type'] === 'target' ? '架電先・' . status_label($w['status']) : '顧客') . '）</td></tr>'); }
+            foreach ($res['dups'] as $d) { $w = $d['with']; echo '<tr><td>' . $d['row'] . '</td><td>' . h($d['company']) . '</td><td>' . h($d['phone']) . '</td><td>' . h($w['why']) . '：' . (($w['type'] ?? '') === 'file' ? (int)$w['row'] . '行目</td></tr>' : dup_name($w) . '（' . ($w['type'] === 'target' ? '架電先・' . status_label($w['status']) : '顧客') . '）</td></tr>'); }
             echo '</table></div>' . (count($res['dups']) >= 50 ? '<p class="muted">50件まで表示しています。</p>' : '');
         }
         echo '</div>';
@@ -393,7 +397,7 @@ function page_new_target(int $listId): void
     if (!empty($_GET['dup']) && $pending) {
         $d = find_duplicates(keys_of($pending));
         echo '<div class="dupbox"><b>同じとみなせる架電先・顧客があります。</b>それでも足すなら、下の「重複を承知で足す」を押してください。<ul style="margin:6px 0 0">';
-        foreach ($d as $w) { echo '<li>' . h($w['why']) . '：' . ($w['type'] === 'target' ? '<a href="?p=target&id=' . (int)$w['id'] . '">' : '<a href="?p=customer&id=' . (int)$w['id'] . '">') . h($w['company']) . '</a>（' . ($w['type'] === 'target' ? '架電先・' . status_label($w['status']) : '顧客') . '）</li>'; }
+        foreach ($d as $w) { echo '<li>' . h($w['why']) . '：' . dup_name($w) . '（' . ($w['type'] === 'target' ? '架電先・' . status_label($w['status']) : '顧客') . '）</li>'; }
         echo '</ul></div>';
     }
     echo '<form method="post">' . hidden('new_target') . '<input type="hidden" name="list_id" value="' . $listId . '">' . target_form($pending, $listId) . '<p class="row"><button class="btn">足す</button>' . ($pending ? ' <button class="btn sub" name="force" value="1">重複を承知で足す</button>' : '') . '</p></form></div>';
@@ -407,7 +411,7 @@ function page_targets(): void
     echo '<h1>架電先' . ($l ? '：' . h($l['name']) : '') . '</h1>';
     if ($l) {
         echo '<div class="panel"><details' . (!empty($_GET['edit']) ? ' open' : '') . '><summary style="cursor:pointer;font-weight:800">リストの名前・区分・メモを直す</summary><form method="post" style="margin-top:8px">' . hidden('update_list', (int)$l['id']) . '<div class="grid3"><div><label>名前</label><input name="name" value="' . h($l['name']) . '"></div><div><label>区分</label><input name="kind" value="' . h($l['kind']) . '"></div><div><label>投入日</label><input name="added_on" type="date" value="' . h($l['added_on']) . '"></div></div><label>メモ</label><textarea name="note">' . h($l['note']) . '</textarea><p class="row"><button class="btn">保存</button></p></form>';
-        if ((me()['role'] ?? '') === 'admin') { echo '<form method="post" data-confirm="このリストと、顧客になっていない架電先を消します。よろしいですか？" style="margin-top:6px">' . hidden('delete_list', (int)$l['id']) . '<button class="btn warn sm">このリストを消す</button></form>'; }
+        if ((me()['role'] ?? '') === 'admin') { echo '<form method="post" data-confirm="このリストと、顧客になっていない架電先を消します。断った相手は重複の判定に残り、また取り込んでも飛ばします。よろしいですか？" style="margin-top:6px">' . hidden('delete_list', (int)$l['id']) . '<button class="btn warn sm">このリストを消す</button></form>'; }
         echo '</details></div>';
     }
     echo '<div class="panel"><form method="get" class="filters"><input type="hidden" name="p" value="targets"><div><label>リスト</label>' . sel('list_id', array_column(lists(false), 'name', 'id'), $f['list_id'], 'すべて') . '</div><div><label>状態</label>' . sel('status', KCC_STATUS, $f['status'], 'すべて') . '</div><div><label>担当</label>' . sel('assignee_id', user_opts(), $f['assignee_id'], 'すべて') . '</div><div><label>会社名・担当者・電話・住所</label><input name="q" value="' . h($f['q']) . '"></div><div><label>&nbsp;</label><label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" name="due" value="1" style="width:auto"' . ($f['due'] ? ' checked' : '') . '>今日までの再コール</label></div><div><label>&nbsp;</label><button class="btn">絞り込む</button></div></form>';
@@ -425,7 +429,7 @@ function call_form(array $t, string $back = '', int $listId = 0): string
 {
     $o = '<form method="post" data-busy>' . hidden('record_call', (int)$t['id']) . '<input type="hidden" name="back" value="' . h($back) . '"><input type="hidden" name="list_id" value="' . $listId . '"><label>結果</label><div class="results">';
     foreach (results() as $i => $r) { $o .= '<label><input type="radio" name="result" value="' . h($r['code']) . '" data-kind="' . h($r['kind']) . '" required>' . h($r['label']) . '</label>'; }
-    $o .= '</div><div id="next_call_box" style="display:none"><label>次回コール（日時）</label><input name="next_call" type="datetime-local" value="' . h($t['next_call'] ? str_replace(' ', 'T', substr($t['next_call'], 0, 16)) : '') . '" style="max-width:260px"></div>';
+    $o .= '</div><div id="next_call_box" style="display:none"><label>次回コール（日時）</label><input name="next_call" type="datetime-local" value="' . h(($t['next_call'] ?? '') > date('Y-m-d H:i') ? str_replace(' ', 'T', substr($t['next_call'], 0, 16)) : '') . '" style="max-width:260px"></div>';
     $o .= '<label>メモ（話した相手・内容・次にやること）</label><textarea name="memo" placeholder="例：総務の田中様。今は間に合っているが来期に検討。3月に再度"></textarea><p class="row"><button class="btn big">記録する' . ($back === 'call' ? '　→ 次へ' : '') . '</button></p></form>';
     return $o;
 }
@@ -439,7 +443,7 @@ function page_target(int $id, array $me): void
     if ($t['note']) { echo '<p style="white-space:pre-wrap;margin:6px 0 0">' . h($t['note']) . '</p>'; }
     if ($t['customer_id']) { echo '<p style="margin:8px 0 0"><a class="btn sub sm" href="?p=customer&id=' . (int)$t['customer_id'] . '">顧客ページへ →</a></p>'; }
     else { echo '<form method="post" style="margin:8px 0 0">' . hidden('promote', $id) . '<button class="btn sub sm">顧客にする（アポなしでも）</button></form>'; }
-    if ($dups) { echo '<div class="dupbox" style="margin-top:10px"><b>同じとみなせる相手：</b>'; foreach ($dups as $d) { echo ($d['type'] === 'target' ? '<a href="?p=target&id=' . (int)$d['id'] . '">' : '<a href="?p=customer&id=' . (int)$d['id'] . '">') . h($d['company']) . '</a>（' . h($d['why']) . '・' . ($d['type'] === 'target' ? status_label($d['status']) : '顧客') . '）　'; } echo '</div>'; }
+    if ($dups) { echo '<div class="dupbox" style="margin-top:10px"><b>同じとみなせる相手：</b>'; foreach ($dups as $d) { echo dup_name($d) . '（' . h($d['why']) . '・' . ($d['type'] === 'target' ? status_label($d['status']) : '顧客') . '）　'; } echo '</div>'; }
     echo '</div><div class="grid2"><div class="panel"><h2>架電の結果を記録する</h2>' . call_form($t) . '</div>';
     echo '<div class="panel"><h2>履歴</h2><ul class="tl">';
     foreach (calls_of_target($id) as $c) { echo '<li><time>' . dt($c['at']) . '</time><b>' . h($c['result']) . '</b> <span class="who">' . h(user_name((int)$c['user_id'])) . '</span>' . ($c['next_call'] ? ' <span class="muted">→ 次回 ' . dt($c['next_call']) . '</span>' : '') . '<div style="white-space:pre-wrap">' . h($c['memo']) . '</div></li>'; }

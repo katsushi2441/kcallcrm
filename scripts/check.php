@@ -82,6 +82,21 @@ t('不通で次回コールが空なら、続けて架電の再コール枠に�
 $dueIds = array_map(fn($r) => (int)$r['id'], targets_query(['list_id' => $lid, 'due' => 1], 1, 200)['rows']);
 t('今日までの再コールの一覧にも、日時を入れた不通が入り、日時の無い不通は入らない', in_array($bz, $dueIds, true) && !in_array($bz2, $dueIds, true));
 
+// リストを消しても、断った相手は重複に数える（断っていない相手は数えない）
+$l2 = create_list('消すリスト', '購入', today(), '', $admin);
+$ngT = add_target($l2, ['company' => '断り商会', 'phone' => '052-777-0001', 'zip' => '460-0002'], $admin, true)['id'];
+add_target($l2, ['company' => '未着手商店', 'phone' => '052-777-0002'], $admin, true);
+db()->prepare("UPDATE call_targets SET status='ng' WHERE id=?")->execute([$ngT]);
+delete_list($l2, $admin);
+$d = find_duplicates(keys_of(['phone' => '052-777-0001']));
+t('消したリストの断りは電話番号で重複', count($d) === 1 && $d[0]['why'] === '電話番号・消したリストで断り' && $d[0]['gone'] === true);
+$d = find_duplicates(keys_of(['company' => '株式会社断り商会', 'phone' => '090-1111-2222', 'zip' => '4600002']));
+t('消したリストの断りは社名＋郵便番号でも重複', count($d) === 1 && $d[0]['gone'] === true);
+t('消したリストの未着手は重複にしない', find_duplicates(keys_of(['phone' => '052-777-0002'])) === []);
+$res = import_csv($lid, "会社名,電話番号\n断り商会,052-777-0001\n未着手商店,052-777-0002\n", $admin, true, true);
+t('CSV 確認：消したリストの断りは飛ばす', $res['added'] === 1 && $res['dup'] === 1 && $res['dups'][0]['phone'] === '052-777-0001');
+t('消したリストの架電先は一覧に出ない', targets_query(['q' => '断り商会'], 1)['total'] === 0);
+
 set_setting('call_results', [['code' => 'ok', 'label' => '話せた', 'kind' => 'lead'], ['code' => 'x', 'label' => 'だめ', 'kind' => 'ng']]);
 t('結果の選択肢を変えられる', result_by_code('ok')['label'] === '話せた' && result_by_code('recall') === null);
 daily_backup(); t('バックアップが取れる', count(glob($tmp . '/backup/kcallcrm-*.sqlite')) === 1);
